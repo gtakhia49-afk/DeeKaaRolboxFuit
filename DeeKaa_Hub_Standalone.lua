@@ -18,6 +18,9 @@ local CONFIG = {
     LogoImageUrl  = "https://raw.githubusercontent.com/gtakhia49-afk/DeeKaaRolboxFuit/main/deekaa_logo.png",
     ToggleKey     = Enum.KeyCode.RightShift,
     DefaultLang   = "VI", -- "VI" hoac "EN"
+    RequireKey    = true,
+    KeysUrl       = "https://raw.githubusercontent.com/gtakhia49-afk/DeeKaaRolboxFuit/main/keys.json",
+    SavedKeyPath  = "DeeKaaHub/saved_key.txt",
 }
 
 -- // ==================== CLEANUP PHIEN CU ====================
@@ -69,6 +72,8 @@ local State = {
     FastAttack      = true,
     AutoHaki        = true,
     TweenSpeed      = 320,
+    FarmHeight      = 28,
+    SafeMode        = true,
     WeaponType      = "Melee", -- Melee / Sword / Blox Fruit
     SelectedBoss    = "",
 
@@ -133,7 +138,31 @@ local function resolveLogoAsset()
     return nil
 end
 
-local ResolvedLogo = resolveLogoAsset()
+local ResolvedLogo = nil
+local LogoTargets = {}
+local function applyLogo(imgLabel)
+    if not imgLabel then return end
+    table.insert(LogoTargets, imgLabel)
+    if ResolvedLogo then
+        imgLabel.Image = ResolvedLogo
+        imgLabel.ImageTransparency = 0
+    end
+end
+task.spawn(function()
+    local asset = resolveLogoAsset()
+    if asset and Alive then
+        ResolvedLogo = asset
+        for _, lbl in ipairs(LogoTargets) do
+            if lbl and lbl.Parent then
+                lbl.Image = asset
+                lbl.ImageTransparency = 0
+                for _, ch in ipairs(lbl:GetChildren()) do
+                    if ch:IsA("TextLabel") then ch.Visible = false end
+                end
+            end
+        end
+    end
+end)
 
 -- // ==================== SONG NGU (VI / EN) ====================
 local L = {
@@ -355,11 +384,11 @@ local function equipWeapon()
 end
 
 local function doFastAttack()
-    -- Ho tro ca Net/RegisterAttack moi lan fallback click
     local net = ReplicatedStorage:FindFirstChild("Modules")
     net = net and net:FindFirstChild("Net")
     local regAtk = net and net:FindFirstChild("RE/RegisterAttack")
     local regHit = net and net:FindFirstChild("RE/RegisterHit")
+    local didHit = false
     if regAtk and regHit then
         local enemies = workspace:FindFirstChild("Enemies")
         local _, hrp = getChar()
@@ -369,23 +398,23 @@ local function doFastAttack()
             for _, mob in ipairs(enemies:GetChildren()) do
                 local mHrp = mob:FindFirstChild("HumanoidRootPart")
                 local mHum = mob:FindFirstChildOfClass("Humanoid")
-                if mHrp and mHum and mHum.Health > 0 and (mHrp.Position - hrp.Position).Magnitude <= 65 then
+                if mHrp and mHum and mHum.Health > 0 and (mHrp.Position - hrp.Position).Magnitude <= 75 then
                     if not mainTarget then mainTarget = mHrp end
                     table.insert(hits, {mob, mHrp})
                 end
             end
             if mainTarget then
                 pcall(function()
-                    regAtk:FireServer(0.1)
+                    regAtk:FireServer(0.05)
                     regHit:FireServer(mainTarget, hits)
+                    didHit = true
                 end)
-                return
             end
         end
     end
     pcall(function()
         VirtualUser:CaptureController()
-        VirtualUser:Button1Down(Vector2.new(640, 360))
+        VirtualUser:ClickButton1(Vector2.new(640, 360))
     end)
 end
 
@@ -405,10 +434,12 @@ local function bringMobsNear(anchorPos)
             if (mHrp.Position - anchorPos).Magnitude <= State.BringRadius then
                 pcall(function()
                     mHrp.CFrame = CFrame.new(anchorPos)
+                    mHrp.Velocity = Vector3.zero
                     mHrp.CanCollide = false
-                    mHrp.Size = Vector3.new(20, 20, 20)
+                    mHrp.Size = Vector3.new(22, 22, 22)
                     mHum.WalkSpeed = 0
                     mHum.JumpPower = 0
+                    mHum.PlatformStand = true
                 end)
             end
         end
@@ -519,6 +550,228 @@ local function stroke(inst, color, thick, trans)
     return s
 end
 
+-- 0) KEY VERIFICATION GATE (Quan ly qua keys.json tren GitHub)
+local function verifyKeyOnline(rawKey)
+    local k = (tostring(rawKey or "")):match("^%s*(.-)%s*$")
+    if k == "" then
+        return false, (Lang == "VI") and "Vui lòng nhập Key." or "Please enter a key.", nil
+    end
+    local ok, raw = pcall(function()
+        return game:HttpGet(CONFIG.KeysUrl .. "?t=" .. tostring(os.time()))
+    end)
+    if not ok or type(raw) ~= "string" or raw == "" then
+        return false, (Lang == "VI") and "Không kết nối được máy chủ Key." or "Failed to reach key server.", nil
+    end
+    local dok, db = pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+    if not dok or type(db) ~= "table" or type(db.keys) ~= "table" then
+        return false, (Lang == "VI") and "Dữ liệu Key không hợp lệ." or "Invalid key database.", nil
+    end
+    local today = (type(os.date) == "function" and os.date("!%Y-%m-%d")) or "2026-01-01"
+    for _, entry in ipairs(db.keys) do
+        if type(entry) == "table" and tostring(entry.key) == k then
+            if entry.active ~= true then
+                return false, (Lang == "VI") and "Key này đã bị khóa bởi Admin." or "Key has been disabled.", db
+            end
+            local exp = tostring(entry.expires or "lifetime")
+            if exp ~= "" and exp ~= "lifetime" and today > exp then
+                return false, (Lang == "VI") and ("Key đã hết hạn (" .. exp .. ").") or ("Key expired (" .. exp .. ")."), db
+            end
+            if type(writefile) == "function" then
+                pcall(function()
+                    if type(makefolder) == "function" then pcall(makefolder, "DeeKaaHub") end
+                    writefile(CONFIG.SavedKeyPath, k)
+                end)
+            end
+            return true, "OK", db
+        end
+    end
+    return false, (Lang == "VI") and "Key không tồn tại hoặc sai." or "Invalid key.", db
+end
+
+local function runKeyGate()
+    if not CONFIG.RequireKey then return true end
+
+    -- Thu tu dong kiem tra script_key hoac key da luu
+    local preset = (env and env.script_key) or _G.script_key
+    if type(preset) == "string" and preset ~= "" then
+        local pass = verifyKeyOnline(preset)
+        if pass then return true end
+    end
+    if type(readfile) == "function" and type(isfile) == "function" and isfile(CONFIG.SavedKeyPath) then
+        local okRead, saved = pcall(readfile, CONFIG.SavedKeyPath)
+        if okRead and type(saved) == "string" and saved ~= "" then
+            local pass = verifyKeyOnline(saved)
+            if pass then return true end
+        end
+    end
+
+    local unlocked = false
+    local aborted = false
+    local cachedGetKeyUrl = "https://github.com/gtakhia49-afk/DeeKaaRolboxFuit"
+    pcall(function()
+        local raw = game:HttpGet(CONFIG.KeysUrl .. "?t=" .. tostring(os.time()))
+        local db = HttpService:JSONDecode(raw)
+        if type(db) == "table" and type(db.getkey_url) == "string" and db.getkey_url ~= "" then
+            cachedGetKeyUrl = db.getkey_url
+        end
+    end)
+
+    local KeyCard = Instance.new("Frame", ScreenGui)
+    KeyCard.Size = UDim2.fromOffset(390, 220)
+    KeyCard.AnchorPoint = Vector2.new(0.5, 0.5)
+    KeyCard.Position = UDim2.fromScale(0.5, 0.5)
+    KeyCard.BackgroundColor3 = Palette.BgDark
+    KeyCard.BorderSizePixel = 0
+    corner(KeyCard, 16)
+    stroke(KeyCard, Palette.AccentGlow, 2, 0.1)
+
+    local kLogo = Instance.new("ImageLabel", KeyCard)
+    kLogo.Position = UDim2.fromOffset(16, 14)
+    kLogo.Size = UDim2.fromOffset(48, 48)
+    kLogo.BackgroundTransparency = 1
+    kLogo.ScaleType = Enum.ScaleType.Fit
+    applyLogo(kLogo)
+    if ResolvedLogo then
+        kLogo.Image = ResolvedLogo
+    else
+        kLogo.ImageTransparency = 1
+        local dk = Instance.new("TextLabel", kLogo)
+        dk.Size = UDim2.fromScale(1, 1); dk.BackgroundTransparency = 1; dk.Text = "DK"
+        dk.Font = Enum.Font.GothamBlack; dk.TextSize = 20; dk.TextColor3 = Palette.AccentGlow
+    end
+
+    local kTitle = Instance.new("TextLabel", KeyCard)
+    kTitle.Position = UDim2.fromOffset(74, 16)
+    kTitle.Size = UDim2.fromOffset(270, 22)
+    kTitle.BackgroundTransparency = 1
+    kTitle.Text = "DEE KAA HUB · KEY SYSTEM"
+    kTitle.Font = Enum.Font.GothamBlack
+    kTitle.TextSize = 15
+    kTitle.TextColor3 = Palette.AccentGlow
+    kTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+    local kSub = Instance.new("TextLabel", KeyCard)
+    kSub.Position = UDim2.fromOffset(74, 38)
+    kSub.Size = UDim2.fromOffset(270, 18)
+    kSub.BackgroundTransparency = 1
+    kSub.Text = "Tác giả: " .. CONFIG.Author
+    kSub.Font = Enum.Font.Gotham
+    kSub.TextSize = 11
+    kSub.TextColor3 = Palette.TextMuted
+    kSub.TextXAlignment = Enum.TextXAlignment.Left
+
+    local kClose = Instance.new("TextButton", KeyCard)
+    kClose.Position = UDim2.new(1, -38, 0, 12)
+    kClose.Size = UDim2.fromOffset(26, 26)
+    kClose.BackgroundColor3 = Palette.BgInput
+    kClose.Text = "×"
+    kClose.Font = Enum.Font.GothamBold
+    kClose.TextSize = 16
+    kClose.TextColor3 = Palette.TextWhite
+    kClose.AutoButtonColor = false
+    corner(kClose, 7)
+
+    local kBox = Instance.new("TextBox", KeyCard)
+    kBox.Position = UDim2.fromOffset(18, 78)
+    kBox.Size = UDim2.new(1, -36, 0, 38)
+    kBox.BackgroundColor3 = Palette.BgInput
+    kBox.BorderSizePixel = 0
+    kBox.Text = ""
+    kBox.PlaceholderText = (Lang == "VI") and "Nhập Key kích hoạt..." or "Enter license key..."
+    kBox.ClearTextOnFocus = false
+    kBox.Font = Enum.Font.GothamMedium
+    kBox.TextSize = 13
+    kBox.TextColor3 = Palette.TextWhite
+    corner(kBox, 9)
+
+    local kStatus = Instance.new("TextLabel", KeyCard)
+    kStatus.Position = UDim2.fromOffset(18, 122)
+    kStatus.Size = UDim2.new(1, -36, 0, 22)
+    kStatus.BackgroundTransparency = 1
+    kStatus.Text = (Lang == "VI") and "Vui lòng nhập Key để mở khóa Hub." or "Enter key to unlock Hub."
+    kStatus.Font = Enum.Font.Gotham
+    kStatus.TextSize = 11
+    kStatus.TextColor3 = Palette.TextMuted
+    kStatus.TextXAlignment = Enum.TextXAlignment.Left
+
+    local kVerify = Instance.new("TextButton", KeyCard)
+    kVerify.Position = UDim2.fromOffset(18, 156)
+    kVerify.Size = UDim2.new(0.5, -24, 0, 38)
+    kVerify.BackgroundColor3 = Palette.Accent
+    kVerify.BorderSizePixel = 0
+    kVerify.Text = (Lang == "VI") and "Xác Nhận Key" or "Verify Key"
+    kVerify.Font = Enum.Font.GothamBold
+    kVerify.TextSize = 13
+    kVerify.TextColor3 = Palette.TextWhite
+    kVerify.AutoButtonColor = false
+    corner(kVerify, 9)
+
+    local kGet = Instance.new("TextButton", KeyCard)
+    kGet.Position = UDim2.new(0.5, 6, 0, 156)
+    kGet.Size = UDim2.new(0.5, -24, 0, 38)
+    kGet.BackgroundColor3 = Palette.BgCard
+    kGet.BorderSizePixel = 0
+    kGet.Text = "Get Key"
+    kGet.Font = Enum.Font.GothamBold
+    kGet.TextSize = 13
+    kGet.TextColor3 = Palette.AccentGlow
+    kGet.AutoButtonColor = false
+    corner(kGet, 9)
+    stroke(kGet, Palette.Accent, 1, 0.35)
+
+    local busy = false
+    kVerify.Activated:Connect(function()
+        if busy then return end
+        busy = true
+        kStatus.TextColor3 = Palette.AccentGlow
+        kStatus.Text = (Lang == "VI") and "Đang kiểm tra Key..." or "Checking key..."
+        local ok, msg, db = verifyKeyOnline(kBox.Text)
+        if db and type(db.getkey_url) == "string" and db.getkey_url ~= "" then
+            cachedGetKeyUrl = db.getkey_url
+        end
+        if ok then
+            kStatus.TextColor3 = Palette.Success
+            kStatus.Text = (Lang == "VI") and "Key hợp lệ! Đang tải Hub..." or "Key valid! Loading..."
+            unlocked = true
+        else
+            kStatus.TextColor3 = Palette.Danger
+            kStatus.Text = msg
+        end
+        busy = false
+    end)
+
+    kGet.Activated:Connect(function()
+        if type(setclipboard) == "function" then
+            setclipboard(cachedGetKeyUrl)
+            kStatus.TextColor3 = Palette.AccentGlow
+            kStatus.Text = (Lang == "VI") and "Đã sao chép link Get Key!" or "Copied Get Key link!"
+        else
+            kStatus.Text = cachedGetKeyUrl
+        end
+    end)
+
+    kClose.Activated:Connect(function()
+        aborted = true
+    end)
+
+    while not unlocked and not aborted and Alive do
+        task.wait(0.1)
+    end
+    KeyCard:Destroy()
+    if aborted or not Alive then
+        return false
+    end
+    return true
+end
+
+if not runKeyGate() then
+    if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
+    env[CLEANUP_KEY] = nil
+    return
+end
+
 -- 1) LOADING BANNER (Cung logo Dee Kaa)
 local LoadCard = Instance.new("Frame", ScreenGui)
 LoadCard.Size = UDim2.fromOffset(360, 130)
@@ -535,6 +788,7 @@ LoadLogo.Position = UDim2.fromOffset(18, 18)
 LoadLogo.BackgroundColor3 = Palette.BgCard
 LoadLogo.ScaleType = Enum.ScaleType.Fit
 corner(LoadLogo, 12)
+applyLogo(LoadLogo)
 if ResolvedLogo then
     LoadLogo.Image = ResolvedLogo
     LoadLogo.BackgroundTransparency = 1
@@ -595,6 +849,7 @@ LogoHud.ScaleType = Enum.ScaleType.Fit
 corner(LogoHud, 18)
 stroke(LogoHud, Palette.AccentGlow, 2, 0.15)
 
+applyLogo(LogoHud)
 if ResolvedLogo then
     LogoHud.Image = ResolvedLogo
 else
@@ -689,6 +944,7 @@ TopLogo.Position = UDim2.fromOffset(14, 6)
 TopLogo.Size = UDim2.fromOffset(40, 40)
 TopLogo.BackgroundTransparency = 1
 TopLogo.ScaleType = Enum.ScaleType.Fit
+applyLogo(TopLogo)
 if ResolvedLogo then
     TopLogo.Image = ResolvedLogo
 else
@@ -1158,17 +1414,57 @@ task.spawn(function()
     end
 end)
 
--- Vong lap Auto Farm (Level / Nearest / Chest / Boss)
+-- Giu nhan vat lo lung khong bi roi xuong dau quai
+local farmBV = nil
+local function setFarmHover(enable)
+    local _, hrp = getChar()
+    if enable and hrp then
+        if not farmBV or farmBV.Parent ~= hrp then
+            if farmBV then pcall(function() farmBV:Destroy() end) end
+            farmBV = Instance.new("BodyVelocity")
+            farmBV.Name = "DeeKaaFarmHover"
+            farmBV.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+            farmBV.Velocity = Vector3.zero
+            farmBV.Parent = hrp
+        end
+    elseif farmBV then
+        pcall(function() farmBV:Destroy() end)
+        farmBV = nil
+    end
+end
+
+-- Vong lap Auto Farm (Level / Nearest / Chest / Boss) + SafeMode chong chet
+local healingRetreat = false
 task.spawn(function()
     while Alive do
-        task.wait(0.12)
-        if State.AutoHaki then
+        task.wait(0.08)
+        local isFarming = State.AutoFarmLevel or State.AutoFarmNearest or State.AutoFarmBoss or State.AutoFarmChest
+        setFarmHover(isFarming)
+
+        if State.AutoHaki and isFarming then
             pcall(function()
                 local ch = LocalPlayer.Character
                 if ch and not ch:FindFirstChild("HasBuso") then
                     invokeCommF("Buso")
                 end
             end)
+        end
+
+        -- SafeMode: HP < 30% bay len cao hoi mau len > 65%
+        if State.SafeMode and (State.AutoFarmLevel or State.AutoFarmNearest or State.AutoFarmBoss) then
+            local _, hrp, hum = getChar()
+            if hrp and hum and hum.MaxHealth > 0 then
+                local pct = hum.Health / hum.MaxHealth
+                if pct < 0.30 then healingRetreat = true
+                elseif pct > 0.65 then healingRetreat = false end
+                if healingRetreat then
+                    stopTweens()
+                    hrp.CFrame = CFrame.new(hrp.Position.X, math.max(hrp.Position.Y, 320), hrp.Position.Z)
+                    continue
+                end
+            end
+        else
+            healingRetreat = false
         end
 
         if State.AutoFarmLevel then
@@ -1189,7 +1485,8 @@ task.spawn(function()
                     if target and target:FindFirstChild("HumanoidRootPart") then
                         local tPos = target.HumanoidRootPart.Position
                         bringMobsNear(tPos)
-                        tweenTo(CFrame.new(tPos + Vector3.new(0, 18, 0)))
+                        local hoverCF = CFrame.new(tPos + Vector3.new(0, State.FarmHeight, 0)) * CFrame.Angles(-math.rad(90), 0, 0)
+                        tweenTo(hoverCF)
                         equipWeapon()
                         if State.FastAttack then doFastAttack() end
                     end
@@ -1201,7 +1498,8 @@ task.spawn(function()
                 if target and target:FindFirstChild("HumanoidRootPart") then
                     local tPos = target.HumanoidRootPart.Position
                     bringMobsNear(tPos)
-                    tweenTo(CFrame.new(tPos + Vector3.new(0, 18, 0)))
+                    local hoverCF = CFrame.new(tPos + Vector3.new(0, State.FarmHeight, 0)) * CFrame.Angles(-math.rad(90), 0, 0)
+                    tweenTo(hoverCF)
                     equipWeapon()
                     if State.FastAttack then doFastAttack() end
                 end
@@ -1214,7 +1512,8 @@ task.spawn(function()
                         local hum = mob:FindFirstChildOfClass("Humanoid")
                         local mHrp = mob:FindFirstChild("HumanoidRootPart")
                         if hum and mHrp and hum.Health > 0 and hum.MaxHealth >= 8000 then
-                            tweenTo(CFrame.new(mHrp.Position + Vector3.new(0, 20, 0)))
+                            local hoverCF = CFrame.new(mHrp.Position + Vector3.new(0, State.FarmHeight + 6, 0)) * CFrame.Angles(-math.rad(90), 0, 0)
+                            tweenTo(hoverCF)
                             equipWeapon()
                             if State.FastAttack then doFastAttack() end
                             break
@@ -1407,6 +1706,7 @@ env[CLEANUP_KEY] = function()
     stopTweens()
     clearEsp()
     if flyBV then pcall(function() flyBV:Destroy() end) end
+    if farmBV then pcall(function() farmBV:Destroy() end) end
     for _, c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
     table.clear(Connections)
     if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end

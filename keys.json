@@ -1,0 +1,24 @@
+{
+  "getkey_url": "https://github.com/gtakhia49-afk/DeeKaaRolboxFuit",
+  "notice": "Lien he Dee Kaa de nhan Key kich hoat",
+  "keys": [
+    {
+      "key": "DEEKAA-ADMIN-9999",
+      "active": true,
+      "expires": "lifetime",
+      "note": "Key Admin cua Sep Dee Kaa"
+    },
+    {
+      "key": "DEEKAA-VIP-2026",
+      "active": true,
+      "expires": "2027-12-31",
+      "note": "Key VIP mau"
+    },
+    {
+      "key": "DEEKAA-TEST-0001",
+      "active": false,
+      "expires": "2026-12-31",
+      "note": "Key mau dang bi khoa (doi false -> true de mo)"
+    }
+  ]
+}
